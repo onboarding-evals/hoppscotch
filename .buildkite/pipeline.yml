@@ -6,6 +6,12 @@
 # activates pnpm 10.34.9 (the "packageManager" field) via corepack, so nothing
 # is assumed to be pre-installed on the agent.
 #
+# The containers run as a NON-root user (propagate-uid-gid) to match the
+# project's own CI: some CLI tests assert that writing a report to an
+# unwritable path fails, which only holds for a non-root user. corepack's pnpm
+# shim is therefore installed into a writable dir (/tmp/bin) instead of
+# /usr/local, and HOME points at a writable location.
+#
 # DATABASE_URL / DATA_ENCRYPTION_KEY mirror .github/workflows/tests.yml: they are
 # only needed for `prisma generate`, which runs during `pnpm install`.
 # The pnpm content-addressable store is cached between builds, keyed per agent.
@@ -21,7 +27,10 @@ steps:
   - label: ":vitest: test"
     key: "test"
     command:
-      - "corepack enable"
+      - "export HOME=/tmp COREPACK_HOME=/tmp/.corepack"
+      - "mkdir -p /tmp/bin"
+      - "corepack enable --install-directory /tmp/bin"
+      - "export PATH=/tmp/bin:$PATH"
       - "corepack prepare pnpm@10.34.9 --activate"
       - "mv .env.example .env"
       - "pnpm install --frozen-lockfile --store-dir .pnpm-store"
@@ -29,6 +38,7 @@ steps:
     plugins: &node
       - docker#v5.12.0:
           image: "node:22"
+          propagate-uid-gid: true
           environment:
             - "DATABASE_URL"
             - "DATA_ENCRYPTION_KEY"
@@ -40,7 +50,10 @@ steps:
   - label: ":hammer: build"
     key: "build"
     command:
-      - "corepack enable"
+      - "export HOME=/tmp COREPACK_HOME=/tmp/.corepack"
+      - "mkdir -p /tmp/bin"
+      - "corepack enable --install-directory /tmp/bin"
+      - "export PATH=/tmp/bin:$PATH"
       - "corepack prepare pnpm@10.34.9 --activate"
       - "mv .env.example .env"
       - "pnpm install --frozen-lockfile --store-dir .pnpm-store"
@@ -51,7 +64,10 @@ steps:
   - label: ":typescript: typecheck"
     key: "typecheck"
     command:
-      - "corepack enable"
+      - "export HOME=/tmp COREPACK_HOME=/tmp/.corepack"
+      - "mkdir -p /tmp/bin"
+      - "corepack enable --install-directory /tmp/bin"
+      - "export PATH=/tmp/bin:$PATH"
       - "corepack prepare pnpm@10.34.9 --activate"
       - "mv .env.example .env"
       - "pnpm install --frozen-lockfile --store-dir .pnpm-store"
@@ -62,7 +78,10 @@ steps:
   - label: ":eslint: lint"
     key: "lint"
     command:
-      - "corepack enable"
+      - "export HOME=/tmp COREPACK_HOME=/tmp/.corepack"
+      - "mkdir -p /tmp/bin"
+      - "corepack enable --install-directory /tmp/bin"
+      - "export PATH=/tmp/bin:$PATH"
       - "corepack prepare pnpm@10.34.9 --activate"
       - "mv .env.example .env"
       - "pnpm install --frozen-lockfile --store-dir .pnpm-store"
