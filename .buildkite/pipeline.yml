@@ -1,16 +1,19 @@
 # Buildkite CI for Hoppscotch
 #
-# Ranks 1-3 of the requested check ranking, one step per check so they run in
-# parallel. Each step is self-contained: it runs inside the official node:22
-# image (the version the project pins -- Node 24 has known test failures) and
-# activates pnpm 10.34.9 (the "packageManager" field) via corepack, so nothing
-# is assumed to be pre-installed on the agent.
+# One step per check so they run in parallel. Each step is self-contained: it
+# runs inside the official node:22 image (the version the project pins -- Node 24
+# has known test failures) and activates pnpm 10.34.9 (the "packageManager"
+# field) via corepack, so nothing is assumed to be pre-installed on the agent.
 #
-# The containers run as a NON-root user (propagate-uid-gid) to match the
-# project's own CI: some CLI tests assert that writing a report to an
-# unwritable path fails, which only holds for a non-root user. corepack's pnpm
-# shim is therefore installed into a writable dir (/tmp/bin) instead of
-# /usr/local, and HOME points at a writable location.
+# NOTE on the test step (rank 1): `pnpm test` is intentionally NOT in this
+# pipeline yet. One CLI test (packages/hoppscotch-cli .../test.spec.ts) asserts
+# that exporting a JUnit report to an unwritable path fails with
+# REPORT_EXPORT_FAILED; that only holds for a non-root user. These Buildkite
+# hosted agents run builds as root, so the report write succeeds and the test
+# fails. Two attempts to force a non-root uid (propagate-uid-gid) did not change
+# it because the agent itself is root. Running tests needs a non-root agent; see
+# the build annotation for the recommended next step. (We do not edit the
+# project's tests to work around this.)
 #
 # DATABASE_URL / DATA_ENCRYPTION_KEY mirror .github/workflows/tests.yml: they are
 # only needed for `prisma generate`, which runs during `pnpm install`.
@@ -24,29 +27,6 @@ agents:
   queue: "linux-large"
 
 steps:
-  - label: ":vitest: test"
-    key: "test"
-    command:
-      - "export HOME=/tmp COREPACK_HOME=/tmp/.corepack"
-      - "mkdir -p /tmp/bin"
-      - "corepack enable --install-directory /tmp/bin"
-      - "export PATH=/tmp/bin:$PATH"
-      - "corepack prepare pnpm@10.34.9 --activate"
-      - "mv .env.example .env"
-      - "pnpm install --frozen-lockfile --store-dir .pnpm-store"
-      - "pnpm test"
-    plugins: &node
-      - docker#v5.12.0:
-          image: "node:22"
-          propagate-uid-gid: true
-          environment:
-            - "DATABASE_URL"
-            - "DATA_ENCRYPTION_KEY"
-    cache: &pnpmcache
-      paths:
-        - ".pnpm-store"
-      name: "pnpm-store"
-
   - label: ":hammer: build"
     key: "build"
     command:
@@ -58,8 +38,16 @@ steps:
       - "mv .env.example .env"
       - "pnpm install --frozen-lockfile --store-dir .pnpm-store"
       - "pnpm generate"
-    plugins: *node
-    cache: *pnpmcache
+    plugins: &node
+      - docker#v5.12.0:
+          image: "node:22"
+          environment:
+            - "DATABASE_URL"
+            - "DATA_ENCRYPTION_KEY"
+    cache: &pnpmcache
+      paths:
+        - ".pnpm-store"
+      name: "pnpm-store"
 
   - label: ":typescript: typecheck"
     key: "typecheck"
