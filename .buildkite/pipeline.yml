@@ -1,0 +1,71 @@
+# Buildkite CI for Hoppscotch
+#
+# Ranks 1-3 of the requested check ranking, one step per check so they run in
+# parallel. Each step is self-contained: it runs inside the official node:22
+# image (the version the project pins -- Node 24 has known test failures) and
+# activates pnpm 10.34.9 (the "packageManager" field) via corepack, so nothing
+# is assumed to be pre-installed on the agent.
+#
+# DATABASE_URL / DATA_ENCRYPTION_KEY mirror .github/workflows/tests.yml: they are
+# only needed for `prisma generate`, which runs during `pnpm install`.
+# The pnpm content-addressable store is cached between builds, keyed per agent.
+
+env:
+  DATABASE_URL: "postgresql://postgres:testpass@localhost:5432/hoppscotch"
+  DATA_ENCRYPTION_KEY: "12345678901234567890123456789012"
+
+agents:
+  queue: "linux-large"
+
+steps:
+  - label: ":vitest: test"
+    key: "test"
+    command:
+      - "corepack enable"
+      - "corepack prepare pnpm@10.34.9 --activate"
+      - "mv .env.example .env"
+      - "pnpm install --frozen-lockfile --store-dir .pnpm-store"
+      - "pnpm test"
+    plugins: &node
+      - docker#v5.12.0:
+          image: "node:22"
+          environment:
+            - "DATABASE_URL"
+            - "DATA_ENCRYPTION_KEY"
+    cache: &pnpmcache
+      paths:
+        - ".pnpm-store"
+      name: "pnpm-store"
+
+  - label: ":hammer: build"
+    key: "build"
+    command:
+      - "corepack enable"
+      - "corepack prepare pnpm@10.34.9 --activate"
+      - "mv .env.example .env"
+      - "pnpm install --frozen-lockfile --store-dir .pnpm-store"
+      - "pnpm generate"
+    plugins: *node
+    cache: *pnpmcache
+
+  - label: ":typescript: typecheck"
+    key: "typecheck"
+    command:
+      - "corepack enable"
+      - "corepack prepare pnpm@10.34.9 --activate"
+      - "mv .env.example .env"
+      - "pnpm install --frozen-lockfile --store-dir .pnpm-store"
+      - "pnpm typecheck"
+    plugins: *node
+    cache: *pnpmcache
+
+  - label: ":eslint: lint"
+    key: "lint"
+    command:
+      - "corepack enable"
+      - "corepack prepare pnpm@10.34.9 --activate"
+      - "mv .env.example .env"
+      - "pnpm install --frozen-lockfile --store-dir .pnpm-store"
+      - "pnpm lint"
+    plugins: *node
+    cache: *pnpmcache
