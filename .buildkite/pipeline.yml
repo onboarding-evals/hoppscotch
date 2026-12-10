@@ -1,0 +1,26 @@
+steps:
+  - label: ":mag: probe environment"
+    key: "probe"
+    command: |
+      echo "--- os-release"
+      cat /etc/os-release || true
+      echo "--- whoami / id"
+      whoami; id
+      echo "--- uname"
+      uname -a
+      echo "--- cpu/mem"
+      nproc; free -h || true
+      echo "--- node/npm/pnpm/corepack"
+      node --version || echo "no node"
+      npm --version || echo "no npm"
+      corepack --version || echo "no corepack"
+      pnpm --version || echo "no pnpm"
+      echo "--- docker"
+      docker --version || echo "no docker"
+      echo "--- toolchain"
+      which git gcc g++ make python3 || true
+      echo "--- apt?"
+      which apt-get || echo "no apt-get"
+    agents:
+      queue: "linux-small"
+    timeout_in_minutes: 10
