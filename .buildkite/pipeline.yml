@@ -1,26 +1,121 @@
+env:
+  # Needed during `pnpm install`: hoppscotch-backend's postinstall runs
+  # `prisma generate` and boots NestJS to emit the GraphQL SDL. These mirror the
+  # values the project's own GitHub Actions CI (.github/workflows/tests.yml) sets.
+  DATABASE_URL: "postgresql://postgres:testpass@localhost:5432/hoppscotch"
+  DATA_ENCRYPTION_KEY: "12345678901234567890123456789012"
+  # Versions pinned by the project (package.json: packageManager pnpm@10.34.9;
+  # tests.yml pins Node 22).
+  NODE_VERSION: "22"
+  PNPM_VERSION: "10.34.9"
+
 steps:
-  - label: ":mag: probe environment"
-    key: "probe"
+  - label: ":jest: test (unit)"
+    key: "test"
     command: |
-      echo "--- os-release"
-      cat /etc/os-release || true
-      echo "--- whoami / id"
-      whoami; id
-      echo "--- uname"
-      uname -a
-      echo "--- cpu/mem"
-      nproc; free -h || true
-      echo "--- node/npm/pnpm/corepack"
-      node --version || echo "no node"
-      npm --version || echo "no npm"
-      corepack --version || echo "no corepack"
-      pnpm --version || echo "no pnpm"
-      echo "--- docker"
-      docker --version || echo "no docker"
-      echo "--- toolchain"
-      which git gcc g++ make python3 || true
-      echo "--- apt?"
-      which apt-get || echo "no apt-get"
+      set -euo pipefail
+      echo "+++ :nodejs: install Node ${NODE_VERSION}"
+      npm install -g n >/dev/null 2>&1
+      n "${NODE_VERSION}"
+      hash -r
+      node --version
+      echo "+++ :pnpm: activate pnpm ${PNPM_VERSION}"
+      corepack enable
+      corepack prepare "pnpm@${PNPM_VERSION}" --activate
+      pnpm --version
+      cp .env.example .env
+      pnpm config set store-dir "$(pwd)/.pnpm-store"
+      echo "+++ :pnpm: install dependencies"
+      pnpm install --frozen-lockfile
+      echo "+++ :jest: run tests"
+      pnpm test
+    agents:
+      queue: "linux-medium"
+    cache:
+      paths:
+        - ".pnpm-store"
+      name: "pnpm-store-test"
+    timeout_in_minutes: 40
+
+  - label: ":hammer: build (generate)"
+    key: "build"
+    command: |
+      set -euo pipefail
+      echo "+++ :nodejs: install Node ${NODE_VERSION}"
+      npm install -g n >/dev/null 2>&1
+      n "${NODE_VERSION}"
+      hash -r
+      node --version
+      echo "+++ :pnpm: activate pnpm ${PNPM_VERSION}"
+      corepack enable
+      corepack prepare "pnpm@${PNPM_VERSION}" --activate
+      pnpm --version
+      cp .env.example .env
+      pnpm config set store-dir "$(pwd)/.pnpm-store"
+      echo "+++ :pnpm: install dependencies"
+      pnpm install --frozen-lockfile
+      echo "+++ :hammer: build"
+      export NODE_OPTIONS=--max-old-space-size=8192
+      pnpm generate
+    agents:
+      queue: "linux-medium"
+    cache:
+      paths:
+        - ".pnpm-store"
+      name: "pnpm-store-build"
+    timeout_in_minutes: 40
+
+  - label: ":typescript: typecheck"
+    key: "typecheck"
+    command: |
+      set -euo pipefail
+      echo "+++ :nodejs: install Node ${NODE_VERSION}"
+      npm install -g n >/dev/null 2>&1
+      n "${NODE_VERSION}"
+      hash -r
+      node --version
+      echo "+++ :pnpm: activate pnpm ${PNPM_VERSION}"
+      corepack enable
+      corepack prepare "pnpm@${PNPM_VERSION}" --activate
+      pnpm --version
+      cp .env.example .env
+      pnpm config set store-dir "$(pwd)/.pnpm-store"
+      echo "+++ :pnpm: install dependencies"
+      pnpm install --frozen-lockfile
+      echo "+++ :typescript: typecheck"
+      export NODE_OPTIONS=--max-old-space-size=8192
+      pnpm typecheck
+    agents:
+      queue: "linux-medium"
+    cache:
+      paths:
+        - ".pnpm-store"
+      name: "pnpm-store-typecheck"
+    timeout_in_minutes: 40
+
+  - label: ":eslint: lint"
+    key: "lint"
+    command: |
+      set -euo pipefail
+      echo "+++ :nodejs: install Node ${NODE_VERSION}"
+      npm install -g n >/dev/null 2>&1
+      n "${NODE_VERSION}"
+      hash -r
+      node --version
+      echo "+++ :pnpm: activate pnpm ${PNPM_VERSION}"
+      corepack enable
+      corepack prepare "pnpm@${PNPM_VERSION}" --activate
+      pnpm --version
+      cp .env.example .env
+      pnpm config set store-dir "$(pwd)/.pnpm-store"
+      echo "+++ :pnpm: install dependencies"
+      pnpm install --frozen-lockfile
+      echo "+++ :eslint: lint"
+      pnpm lint
     agents:
       queue: "linux-small"
-    timeout_in_minutes: 10
+    cache:
+      paths:
+        - ".pnpm-store"
+      name: "pnpm-store-lint"
+    timeout_in_minutes: 30
