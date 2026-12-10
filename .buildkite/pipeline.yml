@@ -1,0 +1,164 @@
+env:
+  # Needed during `pnpm install`: hoppscotch-backend's postinstall runs
+  # `prisma generate` and boots NestJS to emit the GraphQL SDL. These mirror the
+  # values the project's own GitHub Actions CI (.github/workflows/tests.yml) sets.
+  DATABASE_URL: "postgresql://postgres:testpass@localhost:5432/hoppscotch"
+  DATA_ENCRYPTION_KEY: "12345678901234567890123456789012"
+  # Versions pinned by the project (package.json: packageManager pnpm@10.34.9;
+  # tests.yml pins Node 22).
+  NODE_VERSION: "22"
+  PNPM_VERSION: "10.34.9"
+
+steps:
+  - label: ":jest: test (unit)"
+    key: "test"
+    command: |
+      set -euo pipefail
+      echo "+++ :nodejs: install Node ${NODE_VERSION}"
+      npm install -g n >/dev/null 2>&1
+      n "${NODE_VERSION}"
+      hash -r
+      node --version
+      echo "+++ :pnpm: install pnpm ${PNPM_VERSION} (global, so a non-root user can use it)"
+      npm install -g "pnpm@${PNPM_VERSION}" >/dev/null 2>&1
+      pnpm --version
+      # The hosted agent runs as root. The hoppscotch-cli suite includes a
+      # negative test that expects filesystem path creation to be *denied*
+      # (writing to /non-existent/report.xml -> REPORT_EXPORT_FAILED); as root
+      # that write succeeds and the test fails. The project's own CI runs on a
+      # non-root GitHub Actions runner, so run install + tests as a normal user.
+      echo "+++ :bk-status-running: prepare non-root user"
+      id -u ci >/dev/null 2>&1 || useradd -m -s /bin/bash ci
+      chown -R ci:ci .
+      cat > /tmp/run-tests.sh <<'EOF'
+      set -euo pipefail
+      cp .env.example .env
+      pnpm config set store-dir "$(pwd)/.pnpm-store"
+      echo "+++ :pnpm: install dependencies"
+      pnpm install --frozen-lockfile
+      echo "+++ :jest: run tests"
+      pnpm test
+      EOF
+      echo "+++ :pnpm: install + test (as user ci)"
+      runuser -u ci -- env \
+        DATABASE_URL="${DATABASE_URL}" \
+        DATA_ENCRYPTION_KEY="${DATA_ENCRYPTION_KEY}" \
+        PATH=/usr/local/bin:/usr/bin:/bin \
+        HOME=/home/ci \
+        bash /tmp/run-tests.sh
+    agents:
+      queue: "linux-medium"
+    cache:
+      paths:
+        - ".pnpm-store"
+      name: "pnpm-store-test"
+    timeout_in_minutes: 40
+
+  - label: ":hammer: build (generate)"
+    key: "build"
+    command: |
+      set -euo pipefail
+      echo "+++ :nodejs: install Node ${NODE_VERSION}"
+      npm install -g n >/dev/null 2>&1
+      n "${NODE_VERSION}"
+      hash -r
+      node --version
+      echo "+++ :pnpm: activate pnpm ${PNPM_VERSION}"
+      corepack enable
+      corepack prepare "pnpm@${PNPM_VERSION}" --activate
+      pnpm --version
+      cp .env.example .env
+      pnpm config set store-dir "$(pwd)/.pnpm-store"
+      echo "+++ :pnpm: install dependencies"
+      pnpm install --frozen-lockfile
+      echo "+++ :hammer: build"
+      export NODE_OPTIONS=--max-old-space-size=8192
+      pnpm generate
+    agents:
+      queue: "linux-medium"
+    cache:
+      paths:
+        - ".pnpm-store"
+      name: "pnpm-store-build"
+    timeout_in_minutes: 40
+
+  - label: ":typescript: typecheck"
+    key: "typecheck"
+    command: |
+      set -euo pipefail
+      echo "+++ :nodejs: install Node ${NODE_VERSION}"
+      npm install -g n >/dev/null 2>&1
+      n "${NODE_VERSION}"
+      hash -r
+      node --version
+      echo "+++ :pnpm: activate pnpm ${PNPM_VERSION}"
+      corepack enable
+      corepack prepare "pnpm@${PNPM_VERSION}" --activate
+      pnpm --version
+      cp .env.example .env
+      pnpm config set store-dir "$(pwd)/.pnpm-store"
+      echo "+++ :pnpm: install dependencies"
+      pnpm install --frozen-lockfile
+      echo "+++ :typescript: typecheck"
+      export NODE_OPTIONS=--max-old-space-size=8192
+      pnpm typecheck
+    agents:
+      queue: "linux-medium"
+    cache:
+      paths:
+        - ".pnpm-store"
+      name: "pnpm-store-typecheck"
+    timeout_in_minutes: 40
+
+  - label: ":eslint: lint"
+    key: "lint"
+    command: |
+      set -euo pipefail
+      echo "+++ :nodejs: install Node ${NODE_VERSION}"
+      npm install -g n >/dev/null 2>&1
+      n "${NODE_VERSION}"
+      hash -r
+      node --version
+      echo "+++ :pnpm: activate pnpm ${PNPM_VERSION}"
+      corepack enable
+      corepack prepare "pnpm@${PNPM_VERSION}" --activate
+      pnpm --version
+      cp .env.example .env
+      pnpm config set store-dir "$(pwd)/.pnpm-store"
+      echo "+++ :pnpm: install dependencies"
+      pnpm install --frozen-lockfile
+      echo "+++ :eslint: lint"
+      pnpm lint
+    agents:
+      queue: "linux-small"
+    cache:
+      paths:
+        - ".pnpm-store"
+      name: "pnpm-store-lint"
+    timeout_in_minutes: 30
+
+  # Rank 7 (container image build). The project's release workflow
+  # (.github/workflows/release-push-docker.yml, tag-triggered) builds four
+  # images from prod.Dockerfile (backend, app, sh_admin, aio) and pushes them to
+  # Docker Hub. We keep the build work and drop the push. We build the
+  # self-contained `backend` target (Caddy-from-source + prisma + NestJS build);
+  # the frontend production build is already exercised by the `build` step above,
+  # and app/sh_admin/aio only add more frontend/admin builds on top of the same
+  # Dockerfile, so one representative image build keeps this from being a long
+  # fight. No registry push happens (no `--push`, no `outputs`).
+  - label: ":docker: build backend image (no push)"
+    key: "docker-backend"
+    command: |
+      set -euo pipefail
+      docker --version
+      cp .env.example .env
+      echo "+++ :docker: build backend target (no push)"
+      DOCKER_BUILDKIT=1 docker build \
+        --target backend \
+        --file prod.Dockerfile \
+        --tag hoppscotch-backend:ci \
+        --platform linux/amd64 \
+        .
+    agents:
+      queue: "linux-large"
+    timeout_in_minutes: 60
