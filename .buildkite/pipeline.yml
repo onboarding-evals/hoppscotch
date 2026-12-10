@@ -136,3 +136,29 @@ steps:
         - ".pnpm-store"
       name: "pnpm-store-lint"
     timeout_in_minutes: 30
+
+  # Rank 7 (container image build). The project's release workflow
+  # (.github/workflows/release-push-docker.yml, tag-triggered) builds four
+  # images from prod.Dockerfile (backend, app, sh_admin, aio) and pushes them to
+  # Docker Hub. We keep the build work and drop the push. We build the
+  # self-contained `backend` target (Caddy-from-source + prisma + NestJS build);
+  # the frontend production build is already exercised by the `build` step above,
+  # and app/sh_admin/aio only add more frontend/admin builds on top of the same
+  # Dockerfile, so one representative image build keeps this from being a long
+  # fight. No registry push happens (no `--push`, no `outputs`).
+  - label: ":docker: build backend image (no push)"
+    key: "docker-backend"
+    command: |
+      set -euo pipefail
+      docker --version
+      cp .env.example .env
+      echo "+++ :docker: build backend target (no push)"
+      DOCKER_BUILDKIT=1 docker build \
+        --target backend \
+        --file prod.Dockerfile \
+        --tag hoppscotch-backend:ci \
+        --platform linux/amd64 \
+        .
+    agents:
+      queue: "linux-large"
+    timeout_in_minutes: 60
